@@ -12,6 +12,7 @@ import types
 from pathlib import Path
 
 import pytest
+from pystray._util import win32
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import master_meter as mm  # noqa: E402
@@ -131,7 +132,7 @@ def spin(app, until, seconds=5):
 
 def mouse(icon, message):
     """What Windows sends to the icon for a click."""
-    ctypes.windll.user32.PostMessageW(ctypes.c_void_p(icon._hwnd), mm.win32.WM_NOTIFY, 0, message)
+    ctypes.windll.user32.PostMessageW(ctypes.c_void_p(icon._hwnd), win32.WM_NOTIFY, 0, message)
 
 
 def entries(menu):

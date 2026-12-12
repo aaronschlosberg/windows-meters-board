@@ -28,7 +28,6 @@ from tkinter import ttk
 import psutil
 import pystray
 from PIL import Image, ImageDraw, ImageFont
-from pystray._util import win32
 
 try:
     import pynvml
@@ -254,8 +253,7 @@ def draw_icon(meter, reading, settings):
 
 
 class TrayIcon(pystray.Icon):
-    """pystray's icon plus middle-click, double-click, a menu that is fresh every time it opens,
-    and a fixed number per icon, so Windows can remember where you dragged it."""
+    """pystray's icon plus middle-click, double-click, and a menu that is fresh every time it opens."""
     LEFT_UP, RIGHT_UP, MIDDLE_UP = 0x0202, 0x0205, 0x0208
 
     def __init__(self, app, slot, meter):
@@ -271,11 +269,6 @@ class TrayIcon(pystray.Icon):
         elif lparam == self.RIGHT_UP:
             self._update_menu()
             super()._on_notify(wparam, lparam)
-
-    def _message(self, code, flags, **kwargs):
-        win32.Shell_NotifyIcon(code, win32.NOTIFYICONDATAW(
-            cbSize=ctypes.sizeof(win32.NOTIFYICONDATAW), hWnd=self._hwnd, hID=100 + self.slot,
-            uFlags=flags, **kwargs))
 
     def refresh(self, now):
         self.icon = draw_icon(self.meter, now.get(self.meter), self.app.settings)

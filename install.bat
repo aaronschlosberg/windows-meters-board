@@ -104,7 +104,7 @@ if "!FOUND!"=="1" (
         ) do (
             if exist "%STARTUP%\%%~F" del /q "%STARTUP%\%%~F"
         )
-        echo Old shortcuts removed. Master Meter will take over on next login.
+        echo Old shortcuts removed. Quit the old meters now, or they stop at your next login.
     ) else (
         echo Left existing meters in place. You can quit them manually later.
     )

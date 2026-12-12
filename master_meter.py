@@ -718,6 +718,10 @@ class App:
             icon = TrayIcon(self, len(self.icons), shown[len(self.icons)])
             self.icons.append(icon)
             icon.run_detached()
+            for _ in range(100):  # one after the other, so they stand in the same order every time
+                if icon.visible:
+                    break
+                time.sleep(0.01)
 
     def save(self):
         try:

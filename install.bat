@@ -5,8 +5,7 @@ title Master Meter - Full Installer
 echo ========================================
 echo   Master Meter - Full Installer
 echo ========================================
-echo Combines RAM / VRAM / GPU / CPU / Wattage / System Total
-echo into one tray icon. Super simple install + migration.
+echo RAM / CPU / GPU / VRAM / Power meters beside the Windows clock.
 echo.
 
 REM Check for real Python
@@ -70,19 +69,9 @@ if errorlevel 1 (
 )
 
 echo.
-echo Creating / overwriting Startup shortcut...
-set "SCRIPT_DIR=%~dp0"
-set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
+echo Starting Master Meter, now and every time Windows starts...
 set "PYTHONW=%PYTHON:python.exe=pythonw.exe%"
-if not exist "%PYTHONW%" set "PYTHONW=%PYTHON%"
-
-powershell -NoProfile -Command ^
-  "$ws = New-Object -ComObject WScript.Shell; " ^
-  "$s = $ws.CreateShortcut([Environment]::GetFolderPath('Startup') + '\Master Meter.lnk'); " ^
-  "$s.TargetPath = '%PYTHONW%'; " ^
-  "$s.Arguments = '\"%SCRIPT_DIR%\master_meter.py\"'; " ^
-  "$s.WorkingDirectory = '%SCRIPT_DIR%'; " ^
-  "$s.Save()"
+start "" "%PYTHONW%" "%~dp0master_meter.py" --install
 
 echo.
 echo Checking for existing single meters...
@@ -90,7 +79,7 @@ set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
 set "FOUND=0"
 for %%F in (
     "RAM Meter.lnk"
-    "CPU Meter.lnk"
+    "CPU Meter.lnk" "GPU Meter.lnk" "Power Meter.lnk"
     "Meters Board.lnk"
     "windows-ram-meter.lnk"
     "Hard Drive Meter.lnk"
@@ -108,7 +97,7 @@ if "!FOUND!"=="1" (
     if /i "!MIGRATE!"=="Y" (
         for %%F in (
             "RAM Meter.lnk"
-            "CPU Meter.lnk"
+            "CPU Meter.lnk" "GPU Meter.lnk" "Power Meter.lnk"
             "Meters Board.lnk"
             "windows-ram-meter.lnk"
             "Hard Drive Meter.lnk"
@@ -127,10 +116,8 @@ echo.
 echo ========================================
 echo   Done.
 echo ========================================
-echo Master Meter is installed and will start on next login.
-echo Right-click the tray icon for menu. Left-click opens Task Manager.
-echo.
-echo To run it now:
-echo   %PYTHONW% "%SCRIPT_DIR%\master_meter.py"
+echo Master Meter is running: look beside the clock, or behind the ^^ arrow.
+echo Drag the icons out from behind the arrow to keep them in view.
+echo Right-click a meter for the menu. Keep this folder where it is.
 echo.
 pause

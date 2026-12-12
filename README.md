@@ -1,52 +1,54 @@
-# Master Meter (extended from Meters Board)
+# Master Meter
 
-Single-process Windows system tray utility that combines:
+Small meters beside the Windows clock: **RAM, CPU, GPU, VRAM, graphics card power**, and **System Total** (whichever is busiest right now). Glance down and know.
 
-- **RAM**
-- **VRAM** (NVIDIA)
-- **GPU** (util / temp / power)
-- **CPU** (short rolling average so spikes show but don't dominate)
-- **Wattage** (GPU power + cumulative Wh)
-- **System Total** (shows the single highest-taxed resource right now)
+Every meter you tick gets its own icon, so you can keep two or more in view at once. One small program runs them all.
 
-One tray icon. Right-click to choose which meter is displayed, select which are available, open Options, or Quit.  
-Left-click / double-click opens Task Manager (Performance preferred).
+## Install
 
-## Super simple install + migration
+1. Download this repository (green **Code** button, **Download ZIP**) and unpack it somewhere it can stay, such as `Documents\Master Meter`.
+2. Double-click `install.bat`. It installs Python 3.12 if you have none, adds the parts it needs, and starts the meters now and with Windows.
+3. New icons often start behind the **^** arrow. Drag them next to the clock to keep them in view.
 
-1. Download the zip from the Drive folder or extract from repo.
-2. Double-click `install.bat`.
-   - Auto-installs Python 3.12 if missing.
-   - Installs all dependencies.
-   - Creates/overwrites Startup shortcut for Master Meter.
-   - Detects existing single-meter shortcuts (RAM Meter, CPU Meter, Meters Board, etc.) and offers to remove them so they collect under the master.
+If you have the older single meters, the installer offers to stop them from starting with Windows.
 
-New installs cleanly overwrite any previous Master Meter shortcut.
+## What the mouse does
 
-## Options window
+| On a meter | |
+|---|---|
+| Hover | All readings: percent, GB, temperature, watts |
+| Left-click | Show or hide the graph |
+| Double-click | Open Task Manager |
+| Middle-click | Switch this icon to the next meter |
+| Right-click | The menu |
 
-- Choose displayed meter
-- Check which meters are available
-- Refresh rate: 0.5 / 1 / 2 / 4 s (default 1 s, matches Task Manager Normal)
-- Color thresholds
-- Start with Windows toggle
+| On the graph | |
+|---|---|
+| Move the mouse | Read any moment |
+| Wheel | More or less time, from 1 minute to 1 hour |
+| Click a name at the top | Show or hide that line |
+| Double-click | Open Task Manager |
+| Right-click | The graph's own menu |
+| Esc, Ctrl+C | Close, copy the readings |
 
-Config saved to `%APPDATA%\WindowsMasterMeter\config.json`.
+What left-, double- and middle-click do can be changed under **Mouse clicks** in the menu.
 
-## Manual run
+## In the menu
 
-```
-pythonw master_meter.py
-```
+- Show the graph, **What's using it?** (memory and processor per program), Task Manager
+- **Tell me when the GPU is free**: one message when the card has been quiet for a minute
+- Meters beside the clock, what this meter shows, icon style (dial, name and number, big number), update speed
+- Copy the readings, reset peaks and energy, start with Windows
+- Options: when colours change, how quiet counts as "free"
 
-## Requirements
+## Needs
 
-- Windows 10/11
-- NVIDIA GPU + driver for VRAM / GPU / Wattage (others work without)
-- Python 3.10+ (installer handles it)
+- Windows 10 or 11
+- An NVIDIA card for GPU, VRAM and power. RAM and CPU work without one.
 
-Low-resource: single update thread, optional NVML.
+Settings and a small problem log are kept in `%APPDATA%\WindowsMasterMeter`. Nothing is sent anywhere.
 
-Full source is in the shareable zip: G:\My Drive\_AI_Master_Folder\Grok\Development - Extensions and Small Apps\master-meter.zip
+## For developers
 
-Based on the earlier windows-ram-meter and meters-board.
+`python -m pip install pytest`, then `python -m pytest`. The tests make real tray icons for a few seconds.
+`meters_board.py` is the earlier version, kept for reference.

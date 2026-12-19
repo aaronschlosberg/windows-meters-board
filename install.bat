@@ -5,7 +5,7 @@ title Master Meter - Full Installer
 echo ========================================
 echo   Master Meter - Full Installer
 echo ========================================
-echo RAM / CPU / GPU / VRAM / Power meters beside the Windows clock.
+echo RAM / CPU / GPU / VRAM / GPU power / system power meters beside the Windows clock.
 echo.
 
 REM Check for real Python

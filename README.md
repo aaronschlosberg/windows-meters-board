@@ -1,6 +1,6 @@
 # Master Meter
 
-Small meters beside the Windows clock: **RAM, CPU, GPU, VRAM, graphics card power**, and **System Total** (whichever is busiest right now). Glance down and know.
+Small meters beside the Windows clock: **RAM, CPU, GPU, VRAM, GPU Power, System Power**, and **System Total** (whichever is busiest right now). Glance down and know.
 
 Every meter you tick gets its own icon, so you can keep two or more in view at once. One small program runs them all.
 
@@ -11,6 +11,21 @@ Every meter you tick gets its own icon, so you can keep two or more in view at o
 3. New icons often start behind the **^** arrow. Drag them next to the clock to keep them in view.
 
 If you have the older single meters, the installer offers to stop them from starting with Windows.
+
+## Updating a computer that already has it
+
+1. Right-click any meter, **Quit**.
+2. Get the new files: in the Master Meter folder run `git pull`, or download the ZIP again and unpack it over the old folder.
+3. Double-click `install.bat`. Your settings are kept; a 2.0 "Wattage" meter becomes "GPU Power".
+
+New meters start hidden. Turn them on with right-click, **Meters beside the clock**.
+
+## The power meters
+
+- **GPU Power**: the real watts the NVIDIA driver reports for the graphics card.
+- **System Power**: an **estimate**. Windows cannot see the power at the wall unless the power supply or a plug-in meter reports it. Master Meter adds the processor's own power reading, the graphics card's, and a fixed allowance for the board, memory, drives and fans (60 W; change it under Options). The hover shows each part. Power at the wall is about 10% higher again, lost in the power supply.
+
+The processor reading comes from Windows itself (the "Energy Meter" counter, from Intel's RAPL), so no administrator rights or extra program are needed. Where Windows has no such counter, as on some AMD processors, the CPU meter shows no watts and System Power is not offered. The menu of each power meter also shows the energy used since start (Wh).
 
 ## What the mouse does
 
@@ -39,12 +54,13 @@ What left-, double- and middle-click do can be changed under **Mouse clicks** in
 - **Tell me when the GPU is free**: one message when the card has been quiet for a minute
 - Meters beside the clock, what this meter shows, icon style (dial, name and number, big number), update speed
 - Copy the readings, reset peaks and energy, start with Windows
-- Options: when colours change, how quiet counts as "free"
+- Options: when colours change (percent and watts), the system estimate's allowance, how quiet counts as "free"
 
 ## Needs
 
 - Windows 10 or 11
-- An NVIDIA card for GPU, VRAM and power. RAM and CPU work without one.
+- An NVIDIA card for GPU, VRAM and GPU Power. RAM and CPU work without one.
+- For System Power: a processor Windows can read the power of (Intel 12th gen and many others).
 
 Settings and a small problem log are kept in `%APPDATA%\WindowsMasterMeter`. Nothing is sent anywhere.
 

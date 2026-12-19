@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Master Meter: RAM, CPU, GPU, VRAM and power as small meters beside the Windows clock.
+Master Meter: RAM, CPU, GPU, VRAM, GPU power and system power as small meters beside the Windows clock.
 
 Every meter you tick gets its own icon, so you can glance down and see two or more at once.
 Hover, left-click, double-click, middle-click and right-click all do something. The right-click
@@ -34,18 +34,22 @@ try:
 except ImportError:
     pynvml = None  # no NVIDIA tools: the RAM and CPU meters still work
 
-VERSION = "2.0"
+VERSION = "2.1"
 HOME = Path(os.environ.get("MASTER_METER_HOME")
             or Path(os.environ.get("APPDATA", Path.home())) / "WindowsMasterMeter")
 SCRIPT = Path(__file__).resolve()
 log = logging.getLogger("master_meter")
 
-METERS = ["RAM", "CPU", "GPU", "VRAM", "Wattage", "System Total"]
-NEEDS_CARD = {"GPU", "VRAM", "Wattage"}
-SHORT = {"RAM": "RAM", "CPU": "CPU", "GPU": "GPU", "VRAM": "VRM", "Wattage": "PWR", "System Total": "MAX"}
-LINE = {"RAM": "#4da3ff", "CPU": "#ff79c6", "GPU": "#50fa7b", "VRAM": "#8be9fd", "Wattage": "#ffb86c"}
-FACE = {"RAM": "#12304f", "CPU": "#4a1d3a", "GPU": "#12401f", "VRAM": "#14414a", "Wattage": "#4a3010",
-        "System Total": "#303030"}
+METERS = ["RAM", "CPU", "GPU", "VRAM", "GPU Power", "System Power", "System Total"]
+NEEDS_CARD = {"GPU", "VRAM", "GPU Power"}
+POWER = {"GPU Power", "System Power"}   # these show watts; their "value" is a percent of a scale, for dial and graph
+RENAMED = {"Wattage": "GPU Power"}      # names used by version 2.0, for settings saved then
+SHORT = {"RAM": "RAM", "CPU": "CPU", "GPU": "GPU", "VRAM": "VRM", "GPU Power": "GPW", "System Power": "SYS",
+         "System Total": "MAX"}
+LINE = {"RAM": "#4da3ff", "CPU": "#ff79c6", "GPU": "#50fa7b", "VRAM": "#8be9fd", "GPU Power": "#ffb86c",
+        "System Power": "#f1fa8c"}
+FACE = {"RAM": "#12304f", "CPU": "#4a1d3a", "GPU": "#12401f", "VRAM": "#14414a", "GPU Power": "#4a3010",
+        "System Power": "#45421a", "System Total": "#303030"}
 STYLES = {"dial": "Dial with number", "label": "Name and number", "number": "Big number only"}
 ACTIONS = {"graph": "Show or hide the graph", "apps": "What's using it?", "taskmgr": "Open Task Manager",
            "next": "Switch to the next meter", "copy": "Copy the readings", "options": "Open Options",
@@ -59,7 +63,10 @@ DEFAULTS = {
     "style": "dial",
     "refresh": 1.0,                     # seconds between readings
     "limits": [70, 90],                 # percent: green below the first, red from the second
-    "watt_limits": [200, 350],
+    "watt_limits": [200, 350],          # GPU power, watts
+    "system_watt_limits": [400, 700],   # system power, watts
+    "other_watts": 60,                  # board, RAM, drives, fans: added to CPU + GPU for the system estimate
+    "system_scale": 1000,               # watts for a full dial and the top of the graph
     "hover_all": True,                  # hover shows every meter, not only this one
     "clicks": {"left": "graph", "double": "taskmgr", "middle": "next"},
     "graph_lines": ["RAM", "CPU", "GPU", "VRAM"],
@@ -79,6 +86,8 @@ def load_settings(path):
     except (OSError, ValueError):
         return settings
     for key, value in saved.items():
+        if key in ("shown", "graph_lines") and isinstance(value, list):
+            value = [RENAMED.get(m, m) for m in value]
         if key == "clicks":
             settings["clicks"].update({k: v for k, v in value.items() if k in CLICKS and v in ACTIONS})
         elif key in DEFAULTS:
@@ -97,6 +106,45 @@ def save_settings(path, settings):
     fresh.replace(path)
 
 
+# ---------------------------------------------------------------- CPU power
+class CpuPower:
+    """The processor's own power reading (Intel RAPL), which Windows offers as the "Energy Meter" counter.
+
+    No administrator rights or extra driver are needed. Where Windows has no such counter (some AMD
+    processors, older Windows), read() gives None and the system estimate says it cannot see the CPU.
+    """
+    PATH = r"\Energy Meter(RAPL_Package0_PKG)\Power"   # milliwatts
+
+    class Value(ctypes.Structure):
+        _fields_ = [("status", ctypes.c_ulong), ("double", ctypes.c_double)]
+
+    def __init__(self):
+        self.query = self.counter = None
+        try:
+            pdh = self.pdh = ctypes.WinDLL("pdh")
+            query, counter = ctypes.c_void_p(), ctypes.c_void_p()
+            if pdh.PdhOpenQueryW(None, None, ctypes.byref(query)):
+                return
+            if pdh.PdhAddEnglishCounterW(query, self.PATH, None, ctypes.byref(counter)):
+                pdh.PdhCloseQuery(query)
+                log.info("Windows has no CPU power counter here")
+                return
+            self.query, self.counter = query, counter
+            pdh.PdhCollectQueryData(query)
+        except (OSError, AttributeError) as exc:
+            log.info("CPU power not readable: %s", exc)
+
+    def read(self):
+        if self.query is None:
+            return None
+        value = self.Value()
+        if self.pdh.PdhCollectQueryData(self.query) or self.pdh.PdhGetFormattedCounterValue(
+                self.counter, 0x200, None, ctypes.byref(value)) or value.status not in (0, 1):  # 0x200 = as a double
+            return None
+        watts = value.double / 1000
+        return watts if 0 < watts < 1000 else None
+
+
 # ---------------------------------------------------------------- readings
 class Readings:
     """Takes the measurements and remembers the last hour."""
@@ -109,8 +157,9 @@ class Readings:
         self.now = {}            # meter -> {"value": percent, "big": number on the icon, "text": for people}
         self.history = deque()   # (time, {meter: percent})
         self.peak = {}           # meter -> (percent, text)
-        self.watt_hours = 0.0
-        self.last_power = None   # (time, watts)
+        self.watt_hours = {}     # power meter -> energy since start or reset
+        self.last_power = {}     # power meter -> (time, watts)
+        self.cpu_power = CpuPower()
         self.lock = threading.Lock()
         psutil.cpu_percent(interval=None)  # the first answer is always 0, so ask once now
 
@@ -145,11 +194,11 @@ class Readings:
                "VRAM": {"value": share, "big": share,
                         "text": f"{share:.0f}% {memory.used / 2**30:.1f}/{memory.total / 2**30:.0f} GB"}}
         if watts is not None:
-            out["Wattage"] = {"value": 100 * watts / (self.card_limit or 300), "big": watts, "watts": watts,
-                              "text": f"{watts:.0f} W"}
+            out["GPU Power"] = {"value": 100 * watts / (self.card_limit or 300), "big": watts, "watts": watts,
+                                "text": f"{watts:.0f} W"}
         return out
 
-    def take(self, now=None):
+    def take(self, now=None, settings=DEFAULTS):
         now = now or time.time()
         memory = psutil.virtual_memory()
         self.cpu.append(psutil.cpu_percent(interval=None))
@@ -157,6 +206,9 @@ class Readings:
         out = {"RAM": {"value": memory.percent, "big": memory.percent,
                        "text": f"{memory.percent:.0f}% {memory.used / 2**30:.0f}/{memory.total / 2**30:.0f} GB"},
                "CPU": {"value": cpu, "big": cpu, "text": f"{cpu:.0f}%"}}
+        cpu_watts = self.cpu_power.read()
+        if cpu_watts is not None:
+            out["CPU"]["text"] += f" {cpu_watts:.0f} W"
         self.find_card()
         if self.card is not None:
             try:
@@ -164,10 +216,13 @@ class Readings:
             except pynvml.NVMLError as exc:
                 log.warning("lost the card, will look again: %s", exc)
                 self.card = None
+        if cpu_watts is not None:
+            out["System Power"] = system_power(cpu_watts, out.get("GPU Power", {}).get("watts"), settings)
         top = max((m for m in ("RAM", "CPU", "GPU", "VRAM") if m in out), key=lambda m: out[m]["value"])
         out["System Total"] = {"value": out[top]["value"], "big": out[top]["value"], "top": top,
                                "text": f"{top} {out[top]['value']:.0f}% (busiest)"}
-        self.count_energy(now, out.get("Wattage", {}).get("watts"))
+        for meter in POWER:
+            self.count_energy(now, out.get(meter, {}).get("watts"), meter)
         with self.lock:
             self.now = out
             self.history.append((now, {m: r["value"] for m, r in out.items()}))
@@ -178,10 +233,11 @@ class Readings:
                     self.peak[meter] = (reading["value"], reading["text"])
         return out
 
-    def count_energy(self, now, watts):
-        if watts is not None and self.last_power and 0 < now - self.last_power[0] < 30:  # skip time asleep
-            self.watt_hours += (watts + self.last_power[1]) / 2 * (now - self.last_power[0]) / 3600
-        self.last_power = None if watts is None else (now, watts)
+    def count_energy(self, now, watts, meter="GPU Power"):
+        last = self.last_power.get(meter)
+        if watts is not None and last and 0 < now - last[0] < 30:  # skip time asleep
+            self.watt_hours[meter] = self.watt_hours.get(meter, 0.0) + (watts + last[1]) / 2 * (now - last[0]) / 3600
+        self.last_power[meter] = None if watts is None else (now, watts)
 
     def since(self, seconds):
         with self.lock:
@@ -191,19 +247,29 @@ class Readings:
     def reset(self):
         with self.lock:
             self.peak = {}
-            self.watt_hours = 0.0
+            self.watt_hours = {}
 
     def summary(self):
         lines = [f"{m}: {self.now[m]['text']}" for m in LINE if m in self.now]
-        if self.watt_hours:
-            lines.append(f"Graphics card energy so far: {self.watt_hours:.1f} Wh")
+        for meter, wh in self.watt_hours.items():
+            lines.append(f"{meter} energy so far: {wh:.1f} Wh")
         return "\n".join(lines)
+
+
+def system_power(cpu, gpu, settings):
+    """An estimate: Windows cannot see the power at the wall without a smart power supply or meter."""
+    other = settings["other_watts"]
+    watts = cpu + (gpu or 0) + other
+    gpu_part = f"GPU {gpu:.0f}" if gpu is not None else "no GPU reading"
+    return {"value": 100 * watts / settings["system_scale"], "big": watts, "watts": watts,
+            "text": f"{watts:.0f} W est. (CPU {cpu:.0f} + {gpu_part} + other {other:g})"}
 
 
 def hover_text(now, meter, everything=True):
     """This meter's own line first, then the others. Windows shows at most 127 letters."""
-    name = {"Wattage": "Power", "System Total": "System"}
-    others = [m for m in ("GPU", "RAM", "VRAM", "CPU", "Wattage") if m in now and m != meter] if everything else []
+    name = {"System Total": "Busiest", "System Power": "System"}
+    others = [m for m in ("GPU", "RAM", "VRAM", "CPU", "GPU Power", "System Power")
+              if m in now and m != meter] if everything else []
     lines = [f"{name.get(m, m)} {now[m]['text'] if m in now else 'not available'}" for m in [meter, *others]]
     while len("\n".join(lines)) > 127:
         lines.pop()
@@ -219,8 +285,9 @@ def font(size):
 
 
 def level_colour(meter, reading, settings):
-    if meter == "Wattage":
-        value, limits = reading["watts"], settings["watt_limits"]
+    if meter in POWER:
+        value = reading["watts"]
+        limits = settings["watt_limits"] if meter == "GPU Power" else settings["system_watt_limits"]
     else:
         value, limits = reading["value"], settings["limits"]
     return "#35d04a" if value < limits[0] else "#ffb020" if value < limits[1] else "#ff4040"
@@ -433,8 +500,10 @@ class Graph:
             value = looking[1].get(meter) if looking else app.readings.now[meter]["value"]
             if value is None:
                 words = f"{meter} –"
-            elif meter == "Wattage":
-                words = f"{value / 100 * (app.readings.card_limit or 300):.0f} W"
+            elif meter == "GPU Power":
+                words = f"GPU {value / 100 * (app.readings.card_limit or 300):.0f} W"
+            elif meter == "System Power":
+                words = f"System {value / 100 * app.settings['system_scale']:.0f} W"
             else:
                 words = f"{meter} {value:.0f}%"
             item = c.create_text(x, 18, text=words, anchor="w", font=("Segoe UI", 10, "bold"),
@@ -537,7 +606,12 @@ class Apps:
 # ---------------------------------------------------------------- options
 class Options:
     FIELDS = [("limits", 0, "Turns yellow at (%)"), ("limits", 1, "Turns red at (%)"),
-              ("watt_limits", 0, "Power turns yellow at (watts)"), ("watt_limits", 1, "Power turns red at (watts)"),
+              ("watt_limits", 0, "GPU power turns yellow at (watts)"),
+              ("watt_limits", 1, "GPU power turns red at (watts)"),
+              ("system_watt_limits", 0, "System power turns yellow at (watts)"),
+              ("system_watt_limits", 1, "System power turns red at (watts)"),
+              ("other_watts", None, "System estimate: board, RAM, drives, fans (watts)"),
+              ("system_scale", None, "System power: full dial at (watts)"),
               ("refresh", None, "Seconds between readings"),
               ("free_below", None, "GPU counts as free below (%)"), ("free_for", None, "... for this many seconds")]
 
@@ -579,8 +653,9 @@ class Options:
         except ValueError:
             self.message.config(text="Please use numbers only.", foreground="#c00000")
             return
-        if values["refresh", None] <= 0:
-            self.message.config(text="Seconds between readings\nmust be more than 0.", foreground="#c00000")
+        if values["refresh", None] <= 0 or values["system_scale", None] <= 0 or values["other_watts", None] < 0:
+            self.message.config(text="Seconds and full dial must be more than 0,\nand watts can't be below 0.",
+                                foreground="#c00000")
             return
         for (key, part), value in values.items():
             if part is None:
@@ -672,7 +747,7 @@ class App:
             self.root.after(30, self.pump)
 
     def run(self):
-        self.readings.take()
+        self.readings.take(settings=self.settings)
         self.sync_icons()
         threading.Thread(target=self.measure, daemon=True).start()
         self.pump()
@@ -681,7 +756,7 @@ class App:
     def measure(self):
         while not self.stop.is_set():
             try:
-                now = self.readings.take()
+                now = self.readings.take(settings=self.settings)
                 for icon in list(self.icons):
                     if icon.visible:
                         icon.refresh(now)
@@ -850,7 +925,7 @@ class App:
             return Item(text, None, enabled=False)
 
         def able(meter):
-            return meter not in NEEDS_CARD or meter in now
+            return meter in now  # a card, or the CPU power counter, may be missing
 
         clicks = [Item(name, Sub(*[Item(ACTIONS[a], go(self.choose_click, which, a), radio=True,
                                         checked=tick(s["clicks"][which] == a)) for a in ACTIONS]))
@@ -859,7 +934,9 @@ class App:
         return [
             words(f"{icon.meter}: {now[icon.meter]['text'] if icon.meter in now else 'not available'}"),
             words(f"Highest so far: {peak[1] if peak else '–'}"),
-            *([words(f"Energy so far: {self.readings.watt_hours:.1f} Wh")] if icon.meter == "Wattage" else []),
+            *([words(f"Energy so far: {self.readings.watt_hours.get(icon.meter, 0):.1f} Wh")]
+              if icon.meter in POWER else []),
+            *([words("Estimate: CPU + GPU + other parts (Options)")] if icon.meter == "System Power" else []),
             line,
             Item("Hide the graph" if self.graph else "Show the graph", go(self.act, "graph", icon)),
             Item("What's using it?", go(self.act, "apps")),

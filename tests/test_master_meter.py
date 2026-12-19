@@ -18,10 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import master_meter as mm  # noqa: E402
 
 NOW = {"RAM": {"value": 41, "big": 41, "text": "41% 52/128 GB"},
-       "CPU": {"value": 12, "big": 12, "text": "12%"},
+       "CPU": {"value": 12, "big": 12, "text": "12% 30 W"},
        "GPU": {"value": 95, "big": 95, "text": "95% 64°C"},
        "VRAM": {"value": 83, "big": 83, "text": "83% 19.9/24 GB"},
-       "Wattage": {"value": 60, "big": 271, "watts": 271, "text": "271 W"},
+       "GPU Power": {"value": 60, "big": 271, "watts": 271, "text": "271 W"},
+       "System Power": {"value": 36, "big": 361, "watts": 361, "text": "361 W est. (CPU 30 + GPU 271 + other 60)"},
        "System Total": {"value": 95, "big": 95, "top": "GPU", "text": "GPU 95% (busiest)"}}
 
 
@@ -40,14 +41,42 @@ def test_a_damaged_settings_file_gives_the_defaults(tmp_path, text):
     assert mm.load_settings(tmp_path / "s.json") == mm.DEFAULTS
 
 
+def test_settings_from_version_2_0_keep_the_power_meter(tmp_path):
+    (tmp_path / "s.json").write_text(json.dumps({"shown": ["RAM", "Wattage"], "graph_lines": ["GPU", "Wattage"]}))
+    settings = mm.load_settings(tmp_path / "s.json")
+    assert settings["shown"] == ["RAM", "GPU Power"] and settings["graph_lines"] == ["GPU", "GPU Power"]
+
+
 # ------------------------------------------------------------ readings
 def test_energy_is_counted_and_sleep_is_skipped():
     readings = mm.Readings()
     for t in range(0, 3601, 10):
         readings.count_energy(1000 + t, 100)
-    assert readings.watt_hours == pytest.approx(100)
+        readings.count_energy(1000 + t, 400, "System Power")
+    assert readings.watt_hours["GPU Power"] == pytest.approx(100)
+    assert readings.watt_hours["System Power"] == pytest.approx(400)
     readings.count_energy(1000 + 9000, 100)  # woke up much later
-    assert readings.watt_hours == pytest.approx(100)
+    assert readings.watt_hours["GPU Power"] == pytest.approx(100)
+
+
+def test_system_power_is_cpu_plus_gpu_plus_the_rest():
+    reading = mm.system_power(30, 271, mm.DEFAULTS)
+    assert reading["watts"] == 361 and reading["value"] == pytest.approx(36.1) and "est." in reading["text"]
+    assert mm.system_power(30, None, mm.DEFAULTS)["watts"] == 90
+
+
+def test_the_cpu_power_counter_gives_watts_or_nothing():
+    power = mm.CpuPower()
+    time.sleep(0.5)
+    watts = power.read()
+    assert watts is None or 1 < watts < 400
+
+
+def test_without_the_cpu_power_counter_there_is_no_system_power(monkeypatch):
+    readings = mm.Readings()
+    monkeypatch.setattr(readings.cpu_power, "read", lambda: None)
+    now = readings.take()
+    assert "System Power" not in now and now["CPU"]["text"].endswith("%")
 
 
 def test_real_readings_make_sense():
@@ -59,7 +88,7 @@ def test_real_readings_make_sense():
 
 def test_without_a_graphics_card_the_rest_still_works(monkeypatch):
     monkeypatch.setattr(mm, "pynvml", None)
-    assert set(mm.Readings().take()) == {"RAM", "CPU", "System Total"}
+    assert set(mm.Readings().take()) - {"System Power"} == {"RAM", "CPU", "System Total"}
 
 
 def test_a_card_that_disappears_is_looked_for_again(monkeypatch):

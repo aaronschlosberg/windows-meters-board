@@ -82,7 +82,7 @@ DEFAULTS = {
 def load_settings(path):
     settings = json.loads(json.dumps(DEFAULTS))
     try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved = json.loads(path.read_text(encoding="utf-8-sig"))  # -sig: some editors add a mark at the start
     except (OSError, ValueError):
         return settings
     for key, value in saved.items():

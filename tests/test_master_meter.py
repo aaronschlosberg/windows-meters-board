@@ -47,6 +47,11 @@ def test_settings_from_version_2_0_keep_the_power_meter(tmp_path):
     assert settings["shown"] == ["RAM", "GPU Power"] and settings["graph_lines"] == ["GPU", "GPU Power"]
 
 
+def test_settings_saved_by_notepad_or_powershell_are_read(tmp_path):
+    (tmp_path / "s.json").write_text(json.dumps({"shown": ["CPU"]}), encoding="utf-8-sig")
+    assert mm.load_settings(tmp_path / "s.json")["shown"] == ["CPU"]
+
+
 # ------------------------------------------------------------ readings
 def test_energy_is_counted_and_sleep_is_skipped():
     readings = mm.Readings()
